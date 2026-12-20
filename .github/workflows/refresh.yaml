@@ -1,0 +1,67 @@
+name: Refresh relay rules
+
+on:
+  schedule:
+    - cron: "23 4 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: refresh-relays
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    name: Refresh and publish relay rules
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write # Push refreshed rule files.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up mise
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.14
+          install_args: python just
+          cache: "false" # Do not restore cached tools in a write-enabled job.
+          github_token: "" # Tool installation does not need the write token.
+
+      - name: Run tests
+        run: just test
+
+      - name: Refresh Rex
+        id: rex
+        run: just refresh-rex
+        continue-on-error: true
+
+      - name: Refresh Syncthing
+        id: syncthing
+        run: just refresh-syncthing
+        continue-on-error: true
+
+      - name: Publish changes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if git diff --quiet -- rex-derp.lsrules syncthing-relays.lsrules; then
+            echo "Relay rules are unchanged; nothing to publish."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -- rex-derp.lsrules syncthing-relays.lsrules
+          echo "Committing updated relay rules:"
+          git diff --cached --stat
+          git commit -m "Update relay rules"
+          echo "Pushing the update to origin."
+          # Checkout does not persist credentials, and Git does not read GH_TOKEN.
+          git -c credential.helper= -c 'credential.https://github.com.helper=!gh auth git-credential' push
+
+      - name: Report refresh failures
+        if: steps.rex.outcome == 'failure' || steps.syncthing.outcome == 'failure'
+        run: exit 1
