@@ -7,17 +7,29 @@ on:
 
 permissions: {}
 
+defaults:
+  run:
+    shell: bash
+
+env:
+  REFRESH_BRANCH: rules-refresh
+
 concurrency:
   group: refresh-relays
   cancel-in-progress: false
 
 jobs:
-  refresh:
-    name: Refresh and publish relay rules
+  publish:
+    name: Generate and publish refresh PR
+    if: github.repository == 'acidghost/lsrules' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
-      contents: write # Push refreshed rule files.
+      contents: read
+    outputs:
+      app_slug: ${{ steps.app.outputs.app-slug }}
+      pr_number: ${{ steps.publish.outputs.pr_number }}
+      head_sha: ${{ steps.publish.outputs.head_sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -28,40 +40,85 @@ jobs:
         with:
           version: 2026.12.14
           install_args: python just
-          cache: "false" # Do not restore cached tools in a write-enabled job.
-          github_token: "" # Tool installation does not need the write token.
+          cache: "false" # This job later mints a write token.
 
-      - name: Run tests
-        run: just test
+      - name: Test and refresh rules
+        id: generate
+        run: |
+          just test
+          just refresh
+          git add -- rex-derp.lsrules syncthing-relays.lsrules
+          if ! git diff --cached --quiet; then
+            echo 'changed=true' >> "$GITHUB_OUTPUT"
+          fi
 
-      - name: Refresh Rex
-        id: rex
-        run: just refresh-rex
-        continue-on-error: true
+      - name: Mint publisher token
+        if: steps.generate.outputs.changed == 'true'
+        id: app
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.RELAY_REFRESH_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELAY_REFRESH_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
 
-      - name: Refresh Syncthing
-        id: syncthing
-        run: just refresh-syncthing
-        continue-on-error: true
+      - name: Push branch and open or update PR
+        if: steps.generate.outputs.changed == 'true'
+        id: publish
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          APP_SLUG: ${{ steps.app.outputs.app-slug }}
+        run: |
+          bot="${APP_SLUG}[bot]"
+          bot_id=$(gh api "users/$bot" --jq .id)
+          subject="chore: refresh generated rules"
+          git -c "user.name=$bot" -c "user.email=$bot_id+$bot@users.noreply.github.com" commit -m "$subject"
+          git -c credential.helper= -c 'credential.https://github.com.helper=!gh auth git-credential' push --force origin "HEAD:refs/heads/$REFRESH_BRANCH"
+          pr=$(gh pr list --head "$REFRESH_BRANCH" --base main --json number,isCrossRepository --jq 'map(select(.isCrossRepository | not)) | .[0].number // empty')
+          [[ -n "$pr" ]] || pr=$(gh pr create --head "$REFRESH_BRANCH" --base main --title "$subject" --body "Refresh generated rules from the Rex and Syncthing relay feeds.")
+          pr=${pr##*/}
+          head=$(git rev-parse HEAD)
+          gh pr merge "$pr" --squash --auto --match-head-commit "$head"
+          printf 'pr_number=%s\nhead_sha=%s\n' "$pr" "$head" >> "$GITHUB_OUTPUT"
 
-      - name: Publish changes
+  approve:
+    name: Approve refresh revision
+    needs: publish
+    if: needs.publish.outputs.pr_number != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read # Compare the exact commits in the refresh PR.
+      pull-requests: write # Submit the review as github-actions[bot].
+    steps:
+      - name: Verify the PR and approve its head
         env:
           GH_TOKEN: ${{ github.token }}
+          APP_SLUG: ${{ needs.publish.outputs.app_slug }}
+          PR_NUMBER: ${{ needs.publish.outputs.pr_number }}
+          HEAD_SHA: ${{ needs.publish.outputs.head_sha }}
         run: |
-          if git diff --quiet -- rex-derp.lsrules syncthing-relays.lsrules; then
-            echo "Relay rules are unchanged; nothing to publish."
-            exit 0
-          fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -- rex-derp.lsrules syncthing-relays.lsrules
-          echo "Committing updated relay rules:"
-          git diff --cached --stat
-          git commit -m "Update relay rules"
-          echo "Pushing the update to origin."
-          # Checkout does not persist credentials, and Git does not read GH_TOKEN.
-          git -c credential.helper= -c 'credential.https://github.com.helper=!gh auth git-credential' push
+          pr_api="repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER"
+          base_sha=$(gh api "$pr_api" | jq -er \
+            --arg bot "${APP_SLUG}[bot]" --arg head "$HEAD_SHA" \
+            --arg repo "$GITHUB_REPOSITORY" --arg branch "$REFRESH_BRANCH" '
+              select(
+                .state == "open" and .user.login == $bot
+                and .base.ref == "main"
+                and .head.repo.full_name == $repo and .head.ref == $branch
+                and .head.sha == $head
+                and (.changed_files == 1 or .changed_files == 2)
+              ) | .base.sha
+            ')
 
-      - name: Report refresh failures
-        if: steps.rex.outcome == 'failure' || steps.syncthing.outcome == 'failure'
-        run: exit 1
+          # Compare fixed commits so a later push can't change the inspected diff.
+          gh api "repos/$GITHUB_REPOSITORY/compare/$base_sha...$HEAD_SHA?per_page=1" | jq -e '
+            .files
+            | (length == 1 or length == 2)
+              and all(.[];
+                .status == "modified"
+                and (.filename == "rex-derp.lsrules" or .filename == "syncthing-relays.lsrules")
+              )
+          ' > /dev/null
+
+          gh api --method POST "$pr_api/reviews" -f event=APPROVE -f commit_id="$HEAD_SHA" --silent

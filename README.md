@@ -21,12 +21,21 @@ A collection of Little Snitch rule groups for apps and services I use. Import a
 
 ## Refresh generated rules
 
-The refresh workflow runs daily. It updates each generated group independently
-and keeps the previous file if its source fails to fetch or validate. If GitHub
-pauses the schedule due to inactivity, re-enable it in the Actions tab.
+The daily workflow opens or updates a PR from `rules-refresh`. A dedicated
+GitHub App publishes the PR so CI starts. A separate Actions job approves only
+the inspected revision, and GitHub squash-merges it after required checks pass.
+If either feed fails, the workflow fails without publishing.
 
-Run `just refresh` to refresh all generated groups locally, or use
-`just refresh-rex` or `just refresh-syncthing` for one group.
+Install a GitHub App on this repository with **Contents: read and write** and
+**Pull requests: read and write**, but no ruleset bypass. Set the Actions
+variable `RELAY_REFRESH_APP_CLIENT_ID` to its client ID and store its PEM key in
+the Actions secret `RELAY_REFRESH_APP_PRIVATE_KEY`. Enable repository auto-merge
+and **Allow GitHub Actions to create and approve pull requests**. Reserve
+`rules-refresh` for the workflow.
+
+Run `just refresh` locally to refresh both groups, or use `just refresh-rex` or
+`just refresh-syncthing` for one group. If GitHub pauses the schedule due to
+inactivity, re-enable it in the Actions tab.
 
 ## Development
 
@@ -37,9 +46,8 @@ Zizmor's online audit.
 
 ## Dependency updates
 
-Renovate labels minor and patch PRs `lcm/approve`. To let the LCM workflow
-approve them on `acidghost/lsrules`, enable **Allow GitHub Actions to create and
-approve pull requests** in the repository’s Actions settings.
+Renovate labels minor and patch PRs `lcm/approve`. The LCM workflow uses the
+same repository Actions approval setting to approve them on `acidghost/lsrules`.
 
 ## Credits
 
