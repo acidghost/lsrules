@@ -27,11 +27,12 @@ the inspected revision, and GitHub squash-merges it after required checks pass.
 If either feed fails, the workflow fails without publishing.
 
 Install a GitHub App on this repository with **Contents: read and write** and
-**Pull requests: read and write**, but no ruleset bypass. Set the Actions
-variable `RULES_REFRESH_APP_CLIENT_ID` to its client ID and store its PEM key in
-the Actions secret `RULES_REFRESH_APP_PRIVATE_KEY`. Enable repository auto-merge
-and **Allow GitHub Actions to create and approve pull requests**. Reserve
-`rules-refresh` for the workflow.
+**Pull requests: read and write**, but no ruleset bypass. In the `refresh`
+environment, set `RULES_REFRESH_APP_CLIENT_ID` to the client ID and store the
+PEM key in `RULES_REFRESH_APP_PRIVATE_KEY`. Allow `main` in the environment's
+deployment branch policy: the workflow runs from `main`, not `rules-refresh`.
+Enable repository auto-merge and **Allow GitHub Actions to create and approve
+pull requests**. Reserve `rules-refresh` for the workflow.
 
 Run `just refresh` locally to refresh both groups, or use `just refresh-rex` or
 `just refresh-syncthing` for one group. If GitHub pauses the schedule due to

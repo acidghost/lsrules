@@ -23,6 +23,7 @@ jobs:
     name: Generate and publish refresh PR
     if: github.repository == 'acidghost/lsrules' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    environment: refresh
     timeout-minutes: 5
     permissions:
       contents: read
