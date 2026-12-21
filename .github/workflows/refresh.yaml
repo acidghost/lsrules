@@ -1,4 +1,4 @@
-name: Refresh relay rules
+name: Refresh generated rules
 
 on:
   schedule:
@@ -15,7 +15,7 @@ env:
   REFRESH_BRANCH: rules-refresh
 
 concurrency:
-  group: refresh-relays
+  group: rules-refresh
   cancel-in-progress: false
 
 jobs:
@@ -57,8 +57,8 @@ jobs:
         id: app
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
-          client-id: ${{ vars.RELAY_REFRESH_APP_CLIENT_ID }}
-          private-key: ${{ secrets.RELAY_REFRESH_APP_PRIVATE_KEY }}
+          client-id: ${{ vars.RULES_REFRESH_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RULES_REFRESH_APP_PRIVATE_KEY }}
           permission-contents: write
           permission-pull-requests: write
 
@@ -75,7 +75,7 @@ jobs:
           git -c "user.name=$bot" -c "user.email=$bot_id+$bot@users.noreply.github.com" commit -m "$subject"
           git -c credential.helper= -c 'credential.https://github.com.helper=!gh auth git-credential' push --force origin "HEAD:refs/heads/$REFRESH_BRANCH"
           pr=$(gh pr list --head "$REFRESH_BRANCH" --base main --json number,isCrossRepository --jq 'map(select(.isCrossRepository | not)) | .[0].number // empty')
-          [[ -n "$pr" ]] || pr=$(gh pr create --head "$REFRESH_BRANCH" --base main --title "$subject" --body "Refresh generated rules from the Rex and Syncthing relay feeds.")
+          [[ -n "$pr" ]] || pr=$(gh pr create --head "$REFRESH_BRANCH" --base main --title "$subject" --body "Update the generated Little Snitch rule groups.")
           pr=${pr##*/}
           head=$(git rev-parse HEAD)
           gh pr merge "$pr" --squash --auto --match-head-commit "$head"

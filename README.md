@@ -28,8 +28,8 @@ If either feed fails, the workflow fails without publishing.
 
 Install a GitHub App on this repository with **Contents: read and write** and
 **Pull requests: read and write**, but no ruleset bypass. Set the Actions
-variable `RELAY_REFRESH_APP_CLIENT_ID` to its client ID and store its PEM key in
-the Actions secret `RELAY_REFRESH_APP_PRIVATE_KEY`. Enable repository auto-merge
+variable `RULES_REFRESH_APP_CLIENT_ID` to its client ID and store its PEM key in
+the Actions secret `RULES_REFRESH_APP_PRIVATE_KEY`. Enable repository auto-merge
 and **Allow GitHub Actions to create and approve pull requests**. Reserve
 `rules-refresh` for the workflow.
 
