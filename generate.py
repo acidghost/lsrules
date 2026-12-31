@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 from urllib.request import urlopen
 
 REX_FEED_URL = "https://relays.superlogical.com/v1/relays.json"
+DERP_MAP_URL = "https://controlplane.tailscale.com/derpmap/default"
 REX_PROCESS = "identifier.AG92C3PT77/com.superlogical.rex.server"
 SYNCTHING_POOL_HOST = "relays.syncthing.net"
 SYNCTHING_FEED_URL = f"https://{SYNCTHING_POOL_HOST}/endpoint/full"
@@ -48,7 +49,32 @@ def hostname(value: object) -> str:
     return value.lower()
 
 
-def build_rules(feed: object) -> RuleGroup:
+def node_addresses(node: object) -> tuple[str, str]:
+    v4 = node.get("IPv4") if isinstance(node, dict) else None
+    v6 = node.get("IPv6") if isinstance(node, dict) else None
+    if not isinstance(v4, str) or not isinstance(v6, str) or "%" in v6:
+        raise ValueError("expected IPv4 and IPv6 addresses")
+    return str(ipaddress.IPv4Address(v4)), str(ipaddress.IPv6Address(v6))
+
+
+def derp_map_addresses(derp_map: object) -> set[str]:
+    regions = derp_map.get("Regions") if isinstance(derp_map, dict) else None
+    if not isinstance(regions, dict) or not regions:
+        raise ValueError("expected a nonempty regions map")
+    addresses: set[str] = set()
+    for region_id, region in regions.items():
+        nodes = region.get("Nodes") if isinstance(region, dict) else None
+        if not isinstance(nodes, list) or not nodes:
+            raise ValueError(f"region {region_id}: expected a nonempty nodes list")
+        for node in nodes:
+            try:
+                addresses.update(node_addresses(node))
+            except ValueError as e:
+                raise ValueError(f"region {region_id}: {e}") from e
+    return addresses
+
+
+def build_rules(feed: object, derp_map: object) -> RuleGroup:
     hosts = set()
     for i, relay in enumerate(feed_relays(feed)):
         if not isinstance(relay, dict) or relay.get("state") not in (
@@ -61,9 +87,15 @@ def build_rules(feed: object) -> RuleGroup:
         except ValueError as e:
             raise ValueError(f"relay {i}: {e}") from e
 
+    # Rex's built-in Tailscale node dials DERP map addresses without a DNS
+    # lookup, so hostname rules don't match it.
+    destinations: tuple[tuple[str, str | list[str]], ...] = (
+        ("remote-hosts", sorted(hosts)),
+        ("remote-addresses", ",".join(sorted(derp_map_addresses(derp_map)))),
+    )
     return {
         "name": "Rex Server Tailscale relays",
-        "description": f"Allows Rex Server to reach relays listed at {REX_FEED_URL}.",
+        "description": f"Allows Rex Server to reach relays listed at {REX_FEED_URL} and {DERP_MAP_URL}.",
         "rules": [
             {
                 "action": "allow",
@@ -71,9 +103,10 @@ def build_rules(feed: object) -> RuleGroup:
                 "direction": "outgoing",
                 "protocol": protocol,
                 "ports": port,
-                "remote-hosts": sorted(hosts),
+                selector: remote,
                 "notes": service,
             }
+            for selector, remote in destinations
             for protocol, port, service in (
                 ("tcp", "443", "DERP"),
                 ("udp", "3478", "STUN"),
@@ -141,10 +174,14 @@ def build_syncthing_rules(feed: object) -> RuleGroup:
     }
 
 
-def refresh(url: str, output: Path, build: Callable[[object], RuleGroup]) -> None:
+def fetch(url: str) -> object:
+    with urlopen(url, timeout=30) as response:
+        return json.load(response)
+
+
+def refresh(urls: list[str], output: Path, build: Callable[..., RuleGroup]) -> None:
     try:
-        with urlopen(url, timeout=30) as response:
-            group = build(json.load(response))
+        group = build(*map(fetch, urls))
     except (OSError, ValueError) as e:
         raise SystemExit(f"Could not refresh {output.name}: {e}") from e
 
@@ -160,10 +197,12 @@ def main() -> None:
     )
     directory = Path(__file__).parent
     if parser.parse_args().source == "rex":
-        refresh(REX_FEED_URL, directory / "rex-derp.lsrules", build_rules)
+        refresh(
+            [REX_FEED_URL, DERP_MAP_URL], directory / "rex-derp.lsrules", build_rules
+        )
     else:
         refresh(
-            SYNCTHING_FEED_URL,
+            [SYNCTHING_FEED_URL],
             directory / "syncthing-relays.lsrules",
             build_syncthing_rules,
         )

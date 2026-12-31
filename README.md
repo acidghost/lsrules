@@ -10,7 +10,11 @@ A collection of Little Snitch rule groups for apps and services I use. Import a
   from
   [Superlogical's relay feed](https://relays.superlogical.com/v1/relays.json),
   including relays marked as closing while they still appear in the feed. It
-  does not cover unlisted relays, direct peers, or fetching the feed itself.
+  also uses exact IPs from
+  [Tailscale's DERP map](https://controlplane.tailscale.com/derpmap/default),
+  because Rex's built-in Tailscale connection dials them without a DNS lookup.
+  It does not cover unlisted relays, direct peers, Tailscale's control servers,
+  or fetching the feeds.
 - [`syncthing-relays.lsrules`](syncthing-relays.lsrules) allows Syncthing
   installed through Homebrew on Apple Silicon to fetch the public pool list over
   HTTPS and reach each public relay at its advertised TCP port. It uses the
@@ -24,7 +28,7 @@ A collection of Little Snitch rule groups for apps and services I use. Import a
 The daily workflow opens or updates a PR from `rules-refresh`. A dedicated
 GitHub App publishes the PR so CI starts. A separate Actions job approves only
 the inspected revision, and GitHub squash-merges it after required checks pass.
-If either feed fails, the workflow fails without publishing.
+If any feed fails, the workflow fails without publishing.
 
 Install a GitHub App on this repository with **Contents: read and write** and
 **Pull requests: read and write**, but no ruleset bypass. In the `refresh`
@@ -58,7 +62,8 @@ same repository Actions approval setting to approve them on `acidghost/lsrules`.
   supplies the Rex hostnames. [Tailcat](https://github.com/tailscale/tailcat)
   and the
   [public Tailscale DERP map](https://controlplane.tailscale.com/derpmap/default)
-  provided context for DERP and STUN.
+  provided context for DERP and STUN. The DERP map also supplies the IPs for
+  Rex's built-in Tailscale connection.
 - [Syncthing's relay documentation](https://docs.syncthing.net/users/relaying.html)
   and
   [relay pool server](https://github.com/syncthing/syncthing/tree/main/cmd/infra/strelaypoolsrv)
